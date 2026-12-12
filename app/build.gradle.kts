@@ -35,7 +35,10 @@ android {
         targetSdk = project.libs.versions.app.build.targetSDK.get().toInt()
         versionName = project.property("VERSION_NAME").toString()
         versionCode = project.property("VERSION_CODE").toString().toInt()
-        multiDexEnabled = true
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+        resourceConfigurations += listOf("en")
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -70,6 +73,7 @@ android {
         }
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -114,7 +118,7 @@ android {
     namespace = project.property("APP_ID").toString()
 
     lint {
-        checkReleaseBuilds = false
+        checkReleaseBuilds = true
         abortOnError = true
         warningsAsErrors = false
         baseline = file("lint-baseline.xml")
@@ -145,4 +149,8 @@ dependencies {
     implementation(libs.autofittextview)
     implementation(libs.zip4j)
     detektPlugins(libs.compose.detekt)
+}
+
+configurations.configureEach {
+    exclude(group = "androidx.profileinstaller", module = "profileinstaller")
 }

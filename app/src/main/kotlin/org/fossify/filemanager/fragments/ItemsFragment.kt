@@ -3,7 +3,10 @@ package org.fossify.filemanager.fragments
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Parcelable
+import android.provider.MediaStore
 import android.util.AttributeSet
+import android.view.View
+import android.webkit.MimeTypeMap
 import androidx.recyclerview.widget.GridLayoutManager
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.dialogs.StoragePickerDialog
@@ -20,9 +23,22 @@ import org.fossify.filemanager.adapters.ItemsAdapter
 import org.fossify.filemanager.databinding.ItemsFragmentBinding
 import org.fossify.filemanager.dialogs.CreateNewItemDialog
 import org.fossify.filemanager.extensions.config
+import org.fossify.filemanager.extensions.getAllVolumeNames
+import org.fossify.filemanager.extensions.isPathInHiddenFolder
 import org.fossify.filemanager.extensions.isPathOnRoot
 import org.fossify.filemanager.helpers.MAX_COLUMN_COUNT
+import org.fossify.filemanager.helpers.ARCHIVES
+import org.fossify.filemanager.helpers.APKS
+import org.fossify.filemanager.helpers.AUDIO
+import org.fossify.filemanager.helpers.DOCUMENTS
+import org.fossify.filemanager.helpers.IMAGES
+import org.fossify.filemanager.helpers.OTHERS
 import org.fossify.filemanager.helpers.RootHelpers
+import org.fossify.filemanager.helpers.VIDEOS
+import org.fossify.filemanager.helpers.archiveMimeTypes
+import org.fossify.filemanager.helpers.extraAudioMimeTypes
+import org.fossify.filemanager.helpers.extraDocumentMimeTypes
+import org.fossify.filemanager.helpers.getListItemsFromFileDirItems
 import org.fossify.filemanager.interfaces.ItemOperationsListener
 import org.fossify.filemanager.models.ListItem
 import java.io.File
@@ -37,6 +53,9 @@ class ItemsFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerF
 
     private var storedItems = ArrayList<ListItem>()
     private var itemsIgnoringSearch = ArrayList<ListItem>()
+    private var selectedCategory: String? = null
+    private var isShowingAllCategoryFiles = false
+    private var isUpdatingCategoryChip = false
     private lateinit var binding: ItemsFragmentBinding
 
     override fun onFinishInflate() {
@@ -51,6 +70,32 @@ class ItemsFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerF
             binding.apply {
                 breadcrumbs.listener = this@ItemsFragment
                 itemsSwipeRefresh.setOnRefreshListener { refreshFragment() }
+                categoryChipGroup.setOnCheckedStateChangeListener { _, checkedIds ->
+                    if (isUpdatingCategoryChip) {
+                        return@setOnCheckedStateChangeListener
+                    }
+
+                    selectedCategory = when (checkedIds.firstOrNull()) {
+                        R.id.filter_images -> IMAGES
+                        R.id.filter_videos -> VIDEOS
+                        R.id.filter_audio -> AUDIO
+                        R.id.filter_documents -> DOCUMENTS
+                        R.id.filter_archives -> ARCHIVES
+                        R.id.filter_apks -> APKS
+                        else -> null
+                    }
+                    updateCategoryHeader()
+                    if (selectedCategory == null) {
+                        isShowingAllCategoryFiles = false
+                        binding.itemsPlaceholder.beGone()
+                        openPath(currentPath, true)
+                    } else if (isShowingAllCategoryFiles) {
+                        loadDeviceCategoryFiles()
+                    } else {
+                        addItems(itemsIgnoringSearch, true)
+                    }
+                }
+                categoryFilterBack.setOnClickListener { clearCategoryFilter() }
                 itemsFab.setOnClickListener {
                     if (isCreateDocumentIntent) {
                         (activity as MainActivity).createDocumentConfirmed(currentPath)
@@ -112,6 +157,12 @@ class ItemsFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerF
         scrollStates[currentPath] = getScrollState()!!
         currentPath = realPath
         showHidden = context!!.config.shouldShowHidden()
+        if (isShowingAllCategoryFiles && selectedCategory != null) {
+            binding.breadcrumbs.setBreadcrumb(currentPath)
+            showProgressBar()
+            loadDeviceCategoryFiles()
+            return
+        }
         showProgressBar()
         getItems(currentPath) { originalPath, listItems ->
             if (currentPath != originalPath) {
@@ -147,11 +198,12 @@ class ItemsFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerF
         activity?.runOnUiThread {
             binding.itemsSwipeRefresh.isRefreshing = false
             binding.breadcrumbs.setBreadcrumb(currentPath)
-            if (!forceRefresh && items.hashCode() == storedItems.hashCode()) {
+            val visibleItems = getItemsForSelectedCategory(items)
+            if (!forceRefresh && visibleItems.hashCode() == storedItems.hashCode()) {
                 return@runOnUiThread
             }
 
-            storedItems = items
+            storedItems = visibleItems
             if (binding.itemsList.adapter == null) {
                 binding.breadcrumbs.updateFontSize(context!!.getTextSize(), true)
             }
@@ -174,6 +226,197 @@ class ItemsFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerF
 
             getRecyclerLayoutManager().onRestoreInstanceState(scrollStates[currentPath])
         }
+    }
+
+    fun setCategoryFilter(category: String, showAllDeviceFiles: Boolean = false, path: String? = null) {
+        selectedCategory = category
+        isShowingAllCategoryFiles = showAllDeviceFiles
+        isUpdatingCategoryChip = true
+        val chipId = getCategoryChipId(category)
+        if (chipId == View.NO_ID) {
+            binding.categoryChipGroup.clearCheck()
+        } else {
+            binding.categoryChipGroup.check(chipId)
+        }
+        isUpdatingCategoryChip = false
+        updateCategoryHeader()
+
+        if (path != null) {
+            openPath(path, true)
+        } else if (isShowingAllCategoryFiles) {
+            if (currentPath.isNotEmpty()) {
+                loadDeviceCategoryFiles()
+            }
+        } else {
+            addItems(itemsIgnoringSearch, true)
+        }
+    }
+
+    fun clearCategoryFilter(): Boolean {
+        if (selectedCategory == null) {
+            return false
+        }
+
+        selectedCategory = null
+        isShowingAllCategoryFiles = false
+        binding.itemsPlaceholder.beGone()
+        isUpdatingCategoryChip = true
+        binding.categoryChipGroup.clearCheck()
+        isUpdatingCategoryChip = false
+        updateCategoryHeader()
+        openPath(currentPath, true)
+        return true
+    }
+
+    private fun getCategoryChipId(category: String) = when (category) {
+        IMAGES -> R.id.filter_images
+        VIDEOS -> R.id.filter_videos
+        AUDIO -> R.id.filter_audio
+        DOCUMENTS -> R.id.filter_documents
+        ARCHIVES -> R.id.filter_archives
+        APKS -> R.id.filter_apks
+        else -> View.NO_ID
+    }
+
+    private fun updateCategoryHeader() {
+        val category = selectedCategory
+        binding.categoryFilterHeader.visibility = if (category == null) View.GONE else View.VISIBLE
+        if (category == null) {
+            return
+        }
+
+        val titleResource = when (category) {
+            IMAGES -> R.string.images
+            VIDEOS -> R.string.videos
+            AUDIO -> R.string.audio
+            DOCUMENTS -> R.string.documents
+            ARCHIVES -> R.string.archives
+            APKS -> R.string.apks
+            OTHERS -> R.string.others
+            else -> R.string.files_tab
+        }
+        binding.categoryFilterTitle.text = getString(R.string.category_filter_header, getString(titleResource))
+    }
+
+    @SuppressLint("NewApi")
+    private fun loadDeviceCategoryFiles() {
+        val category = selectedCategory ?: return
+        val currentActivity = activity ?: return
+        val currentContext = context ?: return
+        val showHiddenFiles = showHidden
+        showProgressBar()
+
+        ensureBackgroundThread {
+            val fileDirItems = ArrayList<FileDirItem>()
+            val projection = arrayOf(
+                MediaStore.Files.FileColumns.MIME_TYPE,
+                MediaStore.Files.FileColumns.DATA,
+                MediaStore.Files.FileColumns.DISPLAY_NAME,
+                MediaStore.Files.FileColumns.SIZE,
+                MediaStore.Files.FileColumns.DATE_MODIFIED
+            )
+
+            currentContext.getAllVolumeNames().forEach { volumeName ->
+                try {
+                    currentContext.queryCursor(MediaStore.Files.getContentUri(volumeName), projection) { cursor ->
+                        val name = cursor.getStringValue(MediaStore.Files.FileColumns.DISPLAY_NAME).orEmpty()
+                        val path = cursor.getStringValue(MediaStore.Files.FileColumns.DATA).orEmpty()
+                        val mimeType = cursor.getStringValue(MediaStore.Files.FileColumns.MIME_TYPE)
+                        if (
+                            name.isEmpty() ||
+                            path.isEmpty() ||
+                            (!showHiddenFiles && (name.startsWith('.') || path.isPathInHiddenFolder())) ||
+                            !matchesCategory(category, name, mimeType)
+                        ) {
+                            return@queryCursor
+                        }
+
+                        val size = cursor.getLongValue(MediaStore.Files.FileColumns.SIZE)
+                        if (size <= 0L) {
+                            return@queryCursor
+                        }
+
+                        val modified = cursor.getLongValue(MediaStore.Files.FileColumns.DATE_MODIFIED) * 1000
+                        fileDirItems.add(FileDirItem(path, name, false, 0, size, modified))
+                    }
+                } catch (exception: Exception) {
+                    currentActivity.showErrorToast(exception)
+                }
+            }
+
+            FileDirItem.sorting = currentContext.config.getFolderSorting(category)
+            val listItems = getListItemsFromFileDirItems(fileDirItems)
+            listItems.sort()
+            currentActivity.runOnUiThread {
+                if (!isShowingAllCategoryFiles || selectedCategory != category) {
+                    return@runOnUiThread
+                }
+                itemsIgnoringSearch = listItems
+                addItems(listItems, true)
+                binding.itemsPlaceholder.beVisibleIf(listItems.isEmpty())
+                hideProgressBar()
+            }
+        }
+    }
+
+    private fun getItemsForSelectedCategory(items: ArrayList<ListItem>): ArrayList<ListItem> {
+        val category = selectedCategory ?: return items
+        return items.filter { item ->
+            if (item.isSectionTitle || item.isGridTypeDivider) {
+                false
+            } else if (item.isDirectory) {
+                true
+            } else {
+                matchesCategory(category, item.mName)
+            }
+        }.toCollection(ArrayList())
+    }
+
+    private fun matchesCategory(category: String, name: String, providedMimeType: String? = null): Boolean {
+        val extension = name.substringAfterLast('.', "").lowercase()
+        val mimeType = providedMimeType?.lowercase()
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)?.lowercase()
+        return when (category) {
+            IMAGES -> mimeType?.startsWith("image/") == true || extension in IMAGE_EXTENSIONS
+            VIDEOS -> mimeType?.startsWith("video/") == true || extension in VIDEO_EXTENSIONS
+            AUDIO -> mimeType?.startsWith("audio/") == true ||
+                mimeType != null && mimeType in extraAudioMimeTypes ||
+                extension in AUDIO_EXTENSIONS
+            DOCUMENTS -> extension in DOCUMENT_EXTENSIONS ||
+                mimeType?.startsWith("text/") == true ||
+                mimeType != null && mimeType in extraDocumentMimeTypes
+            ARCHIVES -> extension in ARCHIVE_EXTENSIONS || mimeType != null && mimeType in archiveMimeTypes
+            APKS -> extension in APK_EXTENSIONS || mimeType == "application/vnd.android.package-archive"
+            OTHERS -> !matchesKnownCategory(extension, mimeType)
+            else -> false
+        }
+    }
+
+    private fun matchesKnownCategory(extension: String, mimeType: String?) =
+        mimeType?.startsWith("image/") == true ||
+            mimeType?.startsWith("video/") == true ||
+            mimeType?.startsWith("audio/") == true ||
+            mimeType?.startsWith("text/") == true ||
+            mimeType != null && (
+                mimeType in extraAudioMimeTypes ||
+                    mimeType in extraDocumentMimeTypes ||
+                    mimeType in archiveMimeTypes ||
+                    mimeType == "application/vnd.android.package-archive"
+                ) ||
+            extension in IMAGE_EXTENSIONS ||
+            extension in VIDEO_EXTENSIONS ||
+            extension in AUDIO_EXTENSIONS ||
+            extension in DOCUMENT_EXTENSIONS ||
+            extension in ARCHIVE_EXTENSIONS ||
+            extension in APK_EXTENSIONS
+
+    private companion object {
+        val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "svg")
+        val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v")
+        val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "wav", "flac", "wma", "opus")
+        val DOCUMENT_EXTENSIONS = setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "csv")
+        val ARCHIVE_EXTENSIONS = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz")
+        val APK_EXTENSIONS = setOf("apk", "apks", "xapk", "apkm")
     }
 
     private fun getScrollState() = getRecyclerLayoutManager().onSaveInstanceState()

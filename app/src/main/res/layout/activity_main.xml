@@ -28,7 +28,10 @@
             android:layout_height="wrap_content"
             android:layout_alignParentBottom="true"
             app:tabIndicator="@null"
-            app:tabMinWidth="150dp"
+            app:tabGravity="fill"
+            app:tabMinHeight="64dp"
+            app:tabMinWidth="0dp"
+            app:tabMode="fixed"
             app:tabRippleColor="@null" />
 
     </RelativeLayout>

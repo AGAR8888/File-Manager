@@ -13,6 +13,7 @@ import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.PERMISSION_WRITE_STORAGE
 import org.fossify.commons.helpers.isRPlus
 import org.fossify.filemanager.R
+import org.fossify.filemanager.helpers.ApkInstaller
 
 open class SimpleActivity : BaseSimpleActivity() {
     override fun getAppIconIDs() = arrayListOf(
@@ -51,6 +52,8 @@ open class SimpleActivity : BaseSimpleActivity() {
         isAskingPermissions = false
         if (requestCode == MANAGE_STORAGE_RC && isRPlus()) {
             actionOnPermission?.invoke(Environment.isExternalStorageManager())
+        } else if (requestCode == ApkInstaller.OBB_FOLDER_REQUEST_CODE) {
+            ApkInstaller.onObbFolderPicked(this, resultCode, resultData)
         }
     }
 

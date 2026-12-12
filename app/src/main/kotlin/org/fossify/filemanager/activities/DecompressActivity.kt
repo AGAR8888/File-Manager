@@ -2,6 +2,7 @@ package org.fossify.filemanager.activities
 
 import android.net.Uri
 import android.os.Bundle
+import androidx.appcompat.app.AlertDialog
 import net.lingala.zip4j.exception.ZipException
 import net.lingala.zip4j.exception.ZipException.Type
 import net.lingala.zip4j.io.inputstream.ZipInputStream
@@ -17,6 +18,8 @@ import org.fossify.commons.extensions.getParentPath
 import org.fossify.commons.extensions.getRealPathFromURI
 import org.fossify.commons.extensions.internalStoragePath
 import org.fossify.commons.extensions.isGone
+import org.fossify.commons.extensions.isPathOnOTG
+import org.fossify.commons.extensions.isRestrictedSAFOnlyRoot
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.extensions.viewBinding
@@ -28,6 +31,7 @@ import org.fossify.filemanager.databinding.ActivityDecompressBinding
 import org.fossify.filemanager.extensions.config
 import org.fossify.filemanager.extensions.setLastModified
 import org.fossify.filemanager.models.ListItem
+import org.fossify.filemanager.services.FileOperationService
 import java.io.BufferedInputStream
 import java.io.File
 
@@ -119,6 +123,8 @@ class DecompressActivity : SimpleActivity() {
             DecompressItemsAdapter(this, listItems, binding.decompressList) {
                 if ((it as ListItem).isDirectory) {
                     updateCurrentPath(it.path)
+                } else {
+                    askExtractEntry(it)
                 }
             }.apply {
                 binding.decompressList.adapter = this
@@ -139,12 +145,50 @@ class DecompressActivity : SimpleActivity() {
         ) { destination ->
             handleSAFDialog(destination) {
                 if (it) {
-                    ensureBackgroundThread {
-                        decompressTo(destination)
+                    val realPath = getRealPathFromURI(uri!!)
+                    if (
+                        realPath != null &&
+                        File(realPath).isFile &&
+                        !isPathOnOTG(destination) &&
+                        !isRestrictedSAFOnlyRoot(destination)
+                    ) {
+                        try {
+                            FileOperationService.startExtract(this, realPath, destination, password)
+                            finish()
+                        } catch (exception: Exception) {
+                            showErrorToast(exception)
+                        }
+                    } else {
+                        ensureBackgroundThread { decompressTo(destination) }
                     }
                 }
             }
         }
+    }
+
+    private fun askExtractEntry(item: ListItem) {
+        val realPath = getRealPathFromURI(uri!!)
+        if (realPath == null) {
+            toast(R.string.individual_extract_unavailable)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setMessage(getString(R.string.extract_entry_confirm, item.name))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.extract) { _, _ ->
+                try {
+                    FileOperationService.startExtract(
+                        this,
+                        realPath,
+                        File(realPath).parent ?: internalStoragePath,
+                        password,
+                        item.path
+                    )
+                } catch (exception: Exception) {
+                    showErrorToast(exception)
+                }
+            }
+            .show()
     }
 
     private fun decompressTo(destination: String) {
@@ -154,14 +198,14 @@ class DecompressActivity : SimpleActivity() {
             if (password != null) {
                 zipInputStream.setPassword(password?.toCharArray())
             }
-            val buffer = ByteArray(1024)
+            val buffer = ByteArray(131072)
             val foldersTimestamp = mutableListOf<Pair<File, LocalFileHeader>>()
+            val archiveFolderName = filename.substringBeforeLast(".")
 
             zipInputStream.use {
                 while (true) {
                     val entry = zipInputStream.nextEntry ?: break
-                    val filename = filename.substringBeforeLast(".")
-                    val parent = "$destination/$filename"
+                    val parent = "$destination/$archiveFolderName"
                     val newPath = "$parent/${entry.fileName.trimEnd('/')}"
 
 
@@ -173,7 +217,8 @@ class DecompressActivity : SimpleActivity() {
 
                     val outputFile = File(newPath)
 
-                    val isVulnerableForZipPathTraversal = !outputFile.canonicalPath.startsWith(parent)
+                    val parentPath = File(parent).canonicalPath + File.separator
+                    val isVulnerableForZipPathTraversal = !outputFile.canonicalPath.startsWith(parentPath)
                     if (isVulnerableForZipPathTraversal) {
                         continue
                     }
@@ -186,17 +231,17 @@ class DecompressActivity : SimpleActivity() {
                         continue
                     }
 
-                    val fos = getFileOutputStreamSync(newPath, newPath.getMimeType())
-                    var count: Int
-                    while (true) {
-                        count = zipInputStream.read(buffer)
-                        if (count == -1) {
-                            break
+                    val outputStream = getFileOutputStreamSync(newPath, newPath.getMimeType())
+                        ?: error(getString(R.string.could_not_create_file, newPath))
+                    outputStream.use { fos ->
+                        while (true) {
+                            val count = zipInputStream.read(buffer)
+                            if (count == -1) {
+                                break
+                            }
+                            fos.write(buffer, 0, count)
                         }
-
-                        fos!!.write(buffer, 0, count)
                     }
-                    fos!!.close()
                     outputFile.setLastModified(entry)
                 }
                 for ((outputFile, entry) in foldersTimestamp.asReversed()) {

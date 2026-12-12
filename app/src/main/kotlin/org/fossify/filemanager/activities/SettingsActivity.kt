@@ -12,6 +12,7 @@ import org.fossify.commons.models.RadioItem
 import org.fossify.filemanager.R
 import org.fossify.filemanager.databinding.ActivitySettingsBinding
 import org.fossify.filemanager.dialogs.ManageVisibleTabsDialog
+import org.fossify.filemanager.dialogs.StorageCleanupDialog
 import org.fossify.filemanager.extensions.config
 import org.fossify.filemanager.helpers.RootHelpers
 import java.util.Locale
@@ -47,6 +48,9 @@ class SettingsActivity : SimpleActivity() {
         setupAppPasswordProtection()
         setupFileDeletionPasswordProtection()
         setupKeepLastModified()
+        binding.settingsStorageCleanupHolder.setOnClickListener {
+            StorageCleanupDialog(this).show()
+        }
         setupDeleteConfirmation()
         setupEnableRootAccess()
         updateTextColors(binding.settingsNestedScrollview)

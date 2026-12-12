@@ -14,7 +14,6 @@ import android.provider.Settings
 import android.util.AttributeSet
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.os.bundleOf
-import androidx.core.view.children
 import androidx.core.view.isVisible
 import org.fossify.commons.extensions.adjustAlpha
 import org.fossify.commons.extensions.applyColorFilter
@@ -40,7 +39,7 @@ import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.FileDirItem
 import org.fossify.commons.views.MyGridLayoutManager
 import org.fossify.filemanager.R
-import org.fossify.filemanager.activities.MimeTypesActivity
+import org.fossify.filemanager.activities.MainActivity
 import org.fossify.filemanager.activities.SimpleActivity
 import org.fossify.filemanager.adapters.ItemsAdapter
 import org.fossify.filemanager.databinding.ItemStorageVolumeBinding
@@ -53,9 +52,7 @@ import org.fossify.filemanager.helpers.DOCUMENTS
 import org.fossify.filemanager.helpers.IMAGES
 import org.fossify.filemanager.helpers.OTHERS
 import org.fossify.filemanager.helpers.PRIMARY_VOLUME_NAME
-import org.fossify.filemanager.helpers.SHOW_MIMETYPE
 import org.fossify.filemanager.helpers.VIDEOS
-import org.fossify.filemanager.helpers.VOLUME_NAME
 import org.fossify.filemanager.helpers.archiveMimeTypes
 import org.fossify.filemanager.helpers.extraAudioMimeTypes
 import org.fossify.filemanager.helpers.extraDocumentMimeTypes
@@ -99,17 +96,16 @@ class StorageFragment(
                 totalSpace.text = String.format(context.getString(R.string.total_storage), "…")
 
                 if (volumeNames.size > 1) {
-                    root.children.forEach { it.beGone() }
-                    freeSpaceHolder.beVisible()
+                    storageCategoriesHolder.beGone()
                     expandButton.applyColorFilter(context.getProperPrimaryColor())
                     expandButton.setImageResource(R.drawable.ic_arrow_down_vector)
 
                     expandButton.setOnClickListener { _ ->
-                        if (imagesHolder.isVisible) {
-                            root.children.filterNot { it == freeSpaceHolder }.forEach { it.beGone() }
+                        if (storageCategoriesHolder.isVisible) {
+                            storageCategoriesHolder.beGone()
                             expandButton.setImageResource(R.drawable.ic_arrow_down_vector)
                         } else {
-                            root.children.filterNot { it == freeSpaceHolder }.forEach { it.beVisible() }
+                            storageCategoriesHolder.beVisible()
                             expandButton.setImageResource(R.drawable.ic_arrow_up_vector)
                         }
                     }
@@ -126,12 +122,12 @@ class StorageFragment(
                     }
                 }
 
-                imagesHolder.setOnClickListener { launchMimetypeActivity(IMAGES, volumeName) }
-                videosHolder.setOnClickListener { launchMimetypeActivity(VIDEOS, volumeName) }
-                audioHolder.setOnClickListener { launchMimetypeActivity(AUDIO, volumeName) }
-                documentsHolder.setOnClickListener { launchMimetypeActivity(DOCUMENTS, volumeName) }
-                archivesHolder.setOnClickListener { launchMimetypeActivity(ARCHIVES, volumeName) }
-                othersHolder.setOnClickListener { launchMimetypeActivity(OTHERS, volumeName) }
+                imagesHolder.setOnClickListener { openCategory(IMAGES) }
+                videosHolder.setOnClickListener { openCategory(VIDEOS) }
+                audioHolder.setOnClickListener { openCategory(AUDIO) }
+                documentsHolder.setOnClickListener { openCategory(DOCUMENTS) }
+                archivesHolder.setOnClickListener { openCategory(ARCHIVES) }
+                othersHolder.setOnClickListener { openCategory(OTHERS) }
             }
             binding.storageVolumesHolder.addView(volumeBinding.root)
         }
@@ -194,12 +190,8 @@ class StorageFragment(
         }
     }
 
-    private fun launchMimetypeActivity(mimetype: String, volumeName: String) {
-        Intent(context, MimeTypesActivity::class.java).apply {
-            putExtra(SHOW_MIMETYPE, mimetype)
-            putExtra(VOLUME_NAME, volumeName)
-            context.startActivity(this)
-        }
+    private fun openCategory(category: String) {
+        (activity as? MainActivity)?.openCategory(category)
     }
 
     private fun getSizes(volumeName: String) {
@@ -340,6 +332,7 @@ class StorageFragment(
                         ((totalStorageSpace - freeStorageSpace) / SIZE_DIVIDER).toInt()
 
                     mainStorageUsageProgressbar.beVisible()
+                    usedSpaceValue.text = (totalStorageSpace - freeStorageSpace).formatSize()
                     freeSpaceValue.text = freeStorageSpace.formatSize()
                     totalSpace.text =
                         String.format(context.getString(R.string.total_storage), totalStorageSpace.formatSize())

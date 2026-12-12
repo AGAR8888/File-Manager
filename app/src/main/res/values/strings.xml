@@ -32,6 +32,49 @@
     <string name="decompression_successful">Decompression successful</string>
     <string name="compressing_failed">Compressing failed</string>
     <string name="decompressing_failed">Decompressing failed</string>
+    <string name="file_operations">File operations</string>
+    <string name="file_operation_complete">File operation complete</string>
+    <string name="file_operation_cancelled">File operation cancelled</string>
+    <string name="file_operation_failed">File operation failed: %s</string>
+    <string name="file_operation_already_running">Another file operation is already running</string>
+    <string name="insufficient_storage">Not enough free space for this operation</string>
+    <string name="apk_information">APK information</string>
+    <string name="apk_info_unavailable">Unable to read package information</string>
+    <string name="apk_info_details">Package: %1$s\nVersion: %2$s (%3$d)\nTarget SDK: %4$d\n\nPermissions:\n%5$s</string>
+    <string name="no_permissions_declared">No permissions declared</string>
+    <string name="no_apk_files_in_bundle">No APK files were found in this bundle</string>
+    <string name="install">Install</string>
+    <string name="installation_complete">Installation complete</string>
+    <string name="installation_failed">Installation failed</string>
+    <string name="apk_install_confirmation">%1$s\nPackage: %2$s\nVersion: %3$s (%4$d)\nSplit APK files: %5$d\nTotal size: %6$s</string>
+    <string name="duplicate_apk_entry">The bundle contains duplicate APK filename: %s</string>
+    <string name="invalid_obb_path">The bundle contains an invalid OBB path</string>
+    <string name="obb_copy_failed">Unable to copy the bundle OBB files to Android/obb</string>
+    <string name="select_obb_folder">Select the Android/obb folder to copy this bundle's OBB data</string>
+    <string name="unknown">Unknown</string>
+    <string name="calculate_checksum">Calculate MD5 / SHA-256</string>
+    <string name="checksum_result">%1$s checksum</string>
+    <string name="checksum_copied">Checksum copied</string>
+    <string name="compare_checksum">Compare checksum</string>
+    <string name="paste_checksum">Paste expected checksum</string>
+    <string name="checksum_matches">Checksum matches</string>
+    <string name="checksum_mismatch">Checksum does not match</string>
+    <string name="file_not_found">File or folder no longer exists</string>
+    <string name="copy">Copy</string>
+    <string name="compare">Compare</string>
+    <string name="close">Close</string>
+    <string name="storage_cleanup">Duplicate &amp; empty folder cleaner</string>
+    <string name="cleanup_scan_prompt">Scan this folder for identical files and empty folders?</string>
+    <string name="cleanup_scanning">Scanning files and calculating SHA-256 checksums…</string>
+    <string name="cleanup_findings">Duplicate files: %1$d\nPotential space reclaimed: %2$d bytes\nEmpty folders: %3$d</string>
+    <string name="cleanup_complete">Removed %1$d duplicate files and %2$d empty folders; %3$d deletions failed</string>
+    <string name="scan">Scan</string>
+    <string name="clean_now">Clean now</string>
+    <string name="storage_unavailable">Shared storage is unavailable or cannot be read</string>
+    <string name="storage_scan_failed">Unable to read folder: %s</string>
+    <string name="extract_entry_confirm">Extract "%s" from this archive?</string>
+    <string name="individual_extract_unavailable">Extracting a single entry is unavailable for this archive source</string>
+    <string name="extract">Extract</string>
 
     <!-- Favorites -->
     <string name="manage_favorites">Manage favorites</string>
@@ -44,6 +87,9 @@
     <!-- Storage analysis -->
     <string name="storage_analysis">Storage analysis</string>
     <string name="images">Images</string>
+    <string name="apks">APKs</string>
+    <string name="back_to_files">Back to files</string>
+    <string name="category_filter_header">Browsing %1$s</string>
     <string name="videos">Videos</string>
     <string name="audio">Audio</string>
     <string name="documents">Documents</string>
@@ -51,6 +97,7 @@
     <string name="archives">Archives</string>
     <string name="others">Others</string>
     <string name="storage_free">free</string>
+    <string name="storage_used">used</string>
     <string name="total_storage">Total storage: %s</string>
 
     <!-- Settings -->

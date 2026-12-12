@@ -1,0 +1,57 @@
+name: Build Fossify File Manager for Oppo K13x
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build release APK
+        run: ./gradlew assembleFossRelease -x lintVitalFossRelease
+      - name: Sign release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.K13X_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.K13X_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BUILD_APK="$(find app/build/outputs/apk/foss/release -maxdepth 1 -type f -name '*-foss-release-unsigned.apk' -print -quit)"
+          test -n "$BUILD_APK"
+          TARGET_APK="app/build/outputs/apk/foss/release/app-foss-release-unsigned.apk"
+          if [[ "$BUILD_APK" != "$TARGET_APK" ]]; then
+            cp "$BUILD_APK" "$TARGET_APK"
+          fi
+          KEYSTORE="$RUNNER_TEMP/k13x-release.jks"
+          STORE_PASSWORD="${KEYSTORE_PASSWORD:-$(openssl rand -base64 32)}"
+          SIGNING_PASSWORD="${KEY_PASSWORD:-$(openssl rand -base64 32)}"
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE" \
+            -storepass "$STORE_PASSWORD" \
+            -keypass "$SIGNING_PASSWORD" \
+            -alias k13x \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Fossify K13x Release, OU=Build, O=Fossify, L=Unknown, ST=Unknown, C=US"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias k13x \
+            --ks-pass "pass:$STORE_PASSWORD" \
+            --key-pass "pass:$SIGNING_PASSWORD" \
+            --out "$RUNNER_TEMP/FossifyFileManager-K13x.apk" \
+            app/build/outputs/apk/foss/release/app-foss-release-unsigned.apk
+          "$BUILD_TOOLS/apksigner" verify "$RUNNER_TEMP/FossifyFileManager-K13x.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FossifyFileManager-K13x
+          path: ${{ runner.temp }}/FossifyFileManager-K13x.apk
+          if-no-files-found: error

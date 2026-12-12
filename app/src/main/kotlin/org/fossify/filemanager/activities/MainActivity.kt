@@ -2,15 +2,24 @@ package org.fossify.filemanager.activities
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.drawable.Drawable
+import android.graphics.Color
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.os.Handler
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.viewpager.widget.ViewPager
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import com.stericson.RootTools.RootTools
+import com.google.android.material.card.MaterialCardView
 import me.grantland.widget.AutofitHelper
 import org.fossify.commons.dialogs.RadioGroupDialog
 import org.fossify.commons.extensions.appLaunched
@@ -22,6 +31,7 @@ import org.fossify.commons.extensions.getColoredDrawableWithColor
 import org.fossify.commons.extensions.getFilePublicUri
 import org.fossify.commons.extensions.getMimeType
 import org.fossify.commons.extensions.getProperBackgroundColor
+import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.getRealPathFromURI
 import org.fossify.commons.extensions.getStorageDirectories
@@ -70,7 +80,18 @@ import org.fossify.filemanager.fragments.MyViewPagerFragment
 import org.fossify.filemanager.fragments.RecentsFragment
 import org.fossify.filemanager.fragments.StorageFragment
 import org.fossify.filemanager.helpers.MAX_COLUMN_COUNT
+import org.fossify.filemanager.helpers.APKS
+import org.fossify.filemanager.helpers.ARCHIVES
+import org.fossify.filemanager.helpers.AUDIO
+import org.fossify.filemanager.helpers.ApkInstaller
+import org.fossify.filemanager.helpers.DOCUMENTS
+import org.fossify.filemanager.helpers.EXTRA_FILE_CATEGORY
+import org.fossify.filemanager.helpers.IMAGES
+import org.fossify.filemanager.helpers.OTHERS
 import org.fossify.filemanager.helpers.RootHelpers
+import org.fossify.filemanager.helpers.SHOW_MIMETYPE
+import org.fossify.filemanager.helpers.VIDEOS
+import org.fossify.filemanager.services.FileOperationService
 import org.fossify.filemanager.interfaces.ItemOperationsListener
 import java.io.File
 
@@ -80,6 +101,15 @@ class MainActivity : SimpleActivity() {
     companion object {
         private const val BACK_PRESS_TIMEOUT = 5000
         private const val PICKED_PATH = "picked_path"
+        private val CATEGORY_INTENT_ACTIONS = setOf(
+            Intent.ACTION_VIEW,
+            "android.intent.action.BROWSE",
+            "android.provider.action.BROWSE_DOCUMENT_ROOT",
+            "com.android.documentsui.BROWSE_DOCUMENT_ROOT",
+            "com.coloros.filemanager.intent.action.VIEW_CATEGORY",
+            "oppo.intent.action.VIEW_CATEGORY",
+            "android.os.storage.action.MANAGE_STORAGE"
+        )
     }
 
     private val binding by viewBinding(ActivityMainBinding::inflate)
@@ -91,6 +121,12 @@ class MainActivity : SimpleActivity() {
     private var mStoredDateFormat = ""
     private var mStoredTimeFormat = ""
     private var mStoredShowTabs = 0
+    private var operationReceiverRegistered = false
+    private val operationReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            getAllFragments().forEach { (it as? ItemOperationsListener)?.refreshFragment() }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -161,10 +197,37 @@ class MainActivity : SimpleActivity() {
         config.lastUsedViewPagerPage = binding.mainViewPager.currentItem
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        getCategoryFromIntent(intent)?.let(::openCategory)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            operationReceiver,
+            IntentFilter(FileOperationService.ACTION_OPERATION_FINISHED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        operationReceiverRegistered = true
+    }
+
+    override fun onStop() {
+        if (operationReceiverRegistered) {
+            unregisterReceiver(operationReceiver)
+            operationReceiverRegistered = false
+        }
+        super.onStop()
+    }
+
     override fun onBackPressedCompat(): Boolean {
         val currentFragment = getCurrentFragment()
         if (binding.mainMenu.isSearchOpen) {
             binding.mainMenu.closeSearch()
+            return true
+        } else if (currentFragment is ItemsFragment && currentFragment.clearCategoryFilter()) {
             return true
         } else if (currentFragment is RecentsFragment || currentFragment is StorageFragment) {
             return false
@@ -311,21 +374,21 @@ class MainActivity : SimpleActivity() {
     }
 
     private fun initFileManager(refreshRecents: Boolean) {
-        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
-            val data = intent.data
-            if (data?.scheme == "file") {
-                openPath(data.path!!)
-            } else {
-                val path = getRealPathFromURI(data!!)
-                if (path != null) {
-                    openPath(path)
-                } else {
-                    openPath(config.homeFolder)
+        val category = getCategoryFromIntent(intent)
+        if (category != null) {
+            openCategory(category)
+        } else if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
+            val data = intent.data!!
+            val path = if (data.scheme == "file") data.path else getRealPathFromURI(data)
+            if (path != null) {
+                openPath(path)
+                if (!File(path).isDirectory) {
+                    tryOpenPathIntent(path, false, finishActivity = true)
                 }
-            }
-
-            if (!File(data.path!!).isDirectory) {
-                tryOpenPathIntent(data.path!!, false, finishActivity = true)
+            } else if (isInstallableBundle(data)) {
+                ApkInstaller.showPackageInfo(this, data)
+            } else {
+                openPath(config.homeFolder)
             }
 
             binding.mainViewPager.currentItem = 0
@@ -335,6 +398,91 @@ class MainActivity : SimpleActivity() {
 
         if (refreshRecents) {
             getRecentsFragment()?.refreshFragment()
+        }
+    }
+
+    private fun isInstallableBundle(uri: Uri): Boolean {
+        val filename = if (uri.scheme == "content") {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        } else {
+            uri.lastPathSegment
+        } ?: return false
+        return filename.substringAfterLast('.', "").lowercase() in setOf("apk", "apks", "xapk", "apkm")
+    }
+
+    fun openCategory(category: String) {
+        if (getItemsFragment() == null) {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .putExtra(EXTRA_FILE_CATEGORY, category)
+            )
+            return
+        }
+
+        binding.mainViewPager.currentItem = 0
+        getItemsFragment()?.setCategoryFilter(category, showAllDeviceFiles = true, path = config.homeFolder)
+    }
+
+    private fun getCategoryFromIntent(incoming: Intent): String? {
+        if (incoming.action == Intent.ACTION_VIEW && incoming.data != null) {
+            return null
+        }
+
+        val categoryExtraKeys = listOf(
+            EXTRA_FILE_CATEGORY,
+            SHOW_MIMETYPE,
+            "category",
+            "file_category",
+            "fileCategory",
+            "mimeType",
+            "mime_type",
+            "type"
+        )
+        categoryExtraKeys.forEach { key ->
+            val extra = incoming.extras?.get(key)
+            val category = when (extra) {
+                is String -> getCategoryForValue(extra)
+                is Array<*> -> extra.filterIsInstance<String>().firstNotNullOfOrNull(::getCategoryForValue)
+                is List<*> -> extra.filterIsInstance<String>().firstNotNullOfOrNull(::getCategoryForValue)
+                else -> null
+            }
+            if (category != null) {
+                return category
+            }
+        }
+
+        val action = incoming.action ?: return null
+        if (action !in CATEGORY_INTENT_ACTIONS) {
+            return null
+        }
+
+        val mimeTypes = listOfNotNull(incoming.type) +
+            incoming.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList().orEmpty()
+        return mimeTypes.firstNotNullOfOrNull(::getCategoryForValue)
+            ?: incoming.data?.lastPathSegment?.let(::getCategoryForValue)
+    }
+
+    private fun getCategoryForValue(value: String): String? {
+        val normalized = value.trim().lowercase()
+        return when {
+            normalized == IMAGES || normalized == "image" || normalized == "photos" ||
+                normalized.startsWith("image/") -> IMAGES
+            normalized == VIDEOS || normalized == "video" || normalized.startsWith("video/") -> VIDEOS
+            normalized == AUDIO || normalized.startsWith("audio/") -> AUDIO
+            normalized == DOCUMENTS || normalized == "document" ||
+                normalized == "application/pdf" || normalized.startsWith("text/") -> DOCUMENTS
+            normalized == ARCHIVES || normalized == "archive" ||
+                normalized in setOf(
+                    "application/zip",
+                    "application/x-7z-compressed",
+                    "application/x-rar-compressed"
+                ) -> ARCHIVES
+            normalized == APKS || normalized == "apk" ||
+                normalized == "application/vnd.android.package-archive" -> APKS
+            normalized == OTHERS -> OTHERS
+            else -> null
         }
     }
 
@@ -366,9 +514,15 @@ class MainActivity : SimpleActivity() {
     private fun setupTabs() {
         binding.mainTabsHolder.removeAllTabs()
         val action = intent.action
+        val initialCategory = getCategoryFromIntent(intent)
+        if (initialCategory != null) {
+            mTabsToShow = arrayListOf(TAB_FILES)
+        }
         val isPickFileIntent = action == RingtoneManager.ACTION_RINGTONE_PICKER
                 || action == Intent.ACTION_GET_CONTENT
                 || action == Intent.ACTION_PICK
+                || action == Intent.ACTION_OPEN_DOCUMENT
+                || action == Intent.ACTION_OPEN_DOCUMENT_TREE
         val isCreateDocumentIntent = action == Intent.ACTION_CREATE_DOCUMENT
 
         if (isPickFileIntent) {
@@ -384,7 +538,7 @@ class MainActivity : SimpleActivity() {
         }
 
         mTabsToShow.forEachIndexed { index, value ->
-            if (config.showTabs and value != 0) {
+            if (config.showTabs and value != 0 || initialCategory != null && value == TAB_FILES) {
                 binding.mainTabsHolder.newTab().setCustomView(R.layout.bottom_tablayout_item).apply {
                     customView?.findViewById<ImageView>(R.id.tab_item_icon)?.setImageDrawable(getTabIcon(index))
                     customView?.findViewById<TextView>(R.id.tab_item_label)?.text = getTabLabel(index)
@@ -398,11 +552,13 @@ class MainActivity : SimpleActivity() {
             onTabSelectionChanged(
                 tabUnselectedAction = {
                     updateBottomTabItemColors(it.customView, false, getDeselectedTabDrawableIds()[it.position])
+                    updateTabIndicator(it.customView, false)
                 },
                 tabSelectedAction = {
                     binding.mainMenu.closeSearch()
                     binding.mainViewPager.currentItem = it.position
                     updateBottomTabItemColors(it.customView, true, getSelectedTabDrawableIds()[it.position])
+                    updateTabIndicator(it.customView, true)
                 }
             )
 
@@ -414,15 +570,27 @@ class MainActivity : SimpleActivity() {
         binding.apply {
             val activeView = mainTabsHolder.getTabAt(mainViewPager.currentItem)?.customView
             updateBottomTabItemColors(activeView, true, getSelectedTabDrawableIds()[mainViewPager.currentItem])
+            updateTabIndicator(activeView, true)
 
             getInactiveTabIndexes(mainViewPager.currentItem).forEach { index ->
                 val inactiveView = mainTabsHolder.getTabAt(index)?.customView
                 updateBottomTabItemColors(inactiveView, false, getDeselectedTabDrawableIds()[index])
+                updateTabIndicator(inactiveView, false)
             }
 
             val bottomBarColor = getBottomNavigationBackgroundColor()
             mainTabsHolder.setBackgroundColor(bottomBarColor)
         }
+    }
+
+    private fun updateTabIndicator(view: android.view.View?, isSelected: Boolean) {
+        val indicator = view?.findViewById<MaterialCardView>(R.id.tab_item_active_pill) ?: return
+        val indicatorColor = if (isSelected) {
+            ColorUtils.setAlphaComponent(getProperPrimaryColor(), 38)
+        } else {
+            Color.TRANSPARENT
+        }
+        indicator.setCardBackgroundColor(indicatorColor)
     }
 
     private fun getTabIcon(position: Int): Drawable {

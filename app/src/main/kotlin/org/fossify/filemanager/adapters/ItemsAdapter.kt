@@ -2,6 +2,7 @@ package org.fossify.filemanager.adapters
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
@@ -17,6 +18,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.viewbinding.ViewBinding
 import com.bumptech.glide.Glide
@@ -97,6 +99,7 @@ import org.fossify.filemanager.databinding.ItemFileDirListBinding
 import org.fossify.filemanager.databinding.ItemFileGridBinding
 import org.fossify.filemanager.databinding.ItemSectionBinding
 import org.fossify.filemanager.dialogs.CompressAsDialog
+import org.fossify.filemanager.dialogs.ChecksumDialog
 import org.fossify.filemanager.extensions.config
 import org.fossify.filemanager.extensions.isPathOnRoot
 import org.fossify.filemanager.extensions.isZipFile
@@ -113,6 +116,7 @@ import org.fossify.filemanager.helpers.OPEN_AS_VIDEO
 import org.fossify.filemanager.helpers.RootHelpers
 import org.fossify.filemanager.interfaces.ItemOperationsListener
 import org.fossify.filemanager.models.ListItem
+import org.fossify.filemanager.services.FileOperationService
 import java.io.BufferedInputStream
 import java.io.Closeable
 import java.io.File
@@ -158,6 +162,12 @@ class ItemsAdapter(
         private const val TYPE_DIR = 2
         private const val TYPE_SECTION = 3
         private const val TYPE_GRID_TYPE_DIVIDER = 4
+        private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "svg")
+        private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v")
+        private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "wav", "flac", "wma", "opus")
+        private val DOCUMENT_EXTENSIONS = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "csv")
+        private val ARCHIVE_EXTENSIONS = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz")
+        private val APK_EXTENSIONS = setOf("apk", "apks", "xapk", "apkm")
     }
 
     init {
@@ -176,6 +186,7 @@ class ItemsAdapter(
                 getSelectedFileDirItems().map { it.path }.any { it.isZipFile() }
             findItem(R.id.cab_confirm_selection).isVisible = isPickMultipleIntent
             findItem(R.id.cab_copy_path).isVisible = isOneItemSelected()
+            findItem(R.id.cab_checksum).isVisible = isOneItemSelected()
             findItem(R.id.cab_open_with).isVisible = isOneFileSelected()
             findItem(R.id.cab_open_as).isVisible = isOneFileSelected()
             findItem(R.id.cab_set_as).isVisible = isOneFileSelected()
@@ -194,6 +205,7 @@ class ItemsAdapter(
             R.id.cab_confirm_selection -> confirmSelection()
             R.id.cab_rename -> displayRenameDialog()
             R.id.cab_properties -> showProperties()
+            R.id.cab_checksum -> ChecksumDialog(activity, getFirstSelectedItemPath()).show()
             R.id.cab_share -> shareFiles()
             R.id.cab_hide -> toggleFileVisibility(true)
             R.id.cab_unhide -> toggleFileVisibility(false)
@@ -518,15 +530,37 @@ class ItemsAdapter(
             showFAB = true,
             canAddShowHiddenButton = true,
             showFavoritesButton = true
-        ) {
-            config.lastCopyPath = it
-            if (activity.isPathOnRoot(it) || activity.isPathOnRoot(firstFile.path)) {
-                copyMoveRootItems(files, it, isCopyOperation)
+        ) { destination ->
+            config.lastCopyPath = destination
+            if (activity.isPathOnRoot(destination) || activity.isPathOnRoot(firstFile.path)) {
+                copyMoveRootItems(files, destination, isCopyOperation)
+            } else if (
+                files.all { file ->
+                    File(file.path).exists() &&
+                        !activity.isPathOnOTG(file.path) &&
+                        !activity.isRestrictedSAFOnlyRoot(file.path)
+                } &&
+                !activity.isPathOnOTG(destination) &&
+                !activity.isRestrictedSAFOnlyRoot(destination) &&
+                files.none { file -> File(destination, File(file.path).name).exists() }
+            ) {
+                try {
+                    FileOperationService.startCopy(
+                        activity,
+                        ArrayList(files.map { it.path }),
+                        destination,
+                        move = !isCopyOperation
+                    )
+                    listener?.refreshFragment()
+                    finishActMode()
+                } catch (exception: Exception) {
+                    activity.showErrorToast(exception)
+                }
             } else {
                 activity.copyMoveFilesTo(
                     fileDirItems = files,
                     source = source,
-                    destination = it,
+                    destination = destination,
                     isCopyOperation = isCopyOperation,
                     copyPhotoVideoOnly = false,
                     copyHidden = config.shouldShowHidden()
@@ -610,22 +644,36 @@ class ItemsAdapter(
                 if (!granted) {
                     return@handleAndroidSAFDialog
                 }
-                activity.handleSAFDialog(firstPath) {
-                    if (!it) {
+                activity.handleSAFDialog(firstPath) { hasAccess ->
+                    if (!hasAccess) {
                         return@handleSAFDialog
                     }
 
-                    activity.toast(R.string.compressing)
                     val paths = getSelectedFileDirItems().map { it.path }
-                    ensureBackgroundThread {
-                        if (compressPaths(paths, destination, password)) {
-                            activity.runOnUiThread {
-                                activity.toast(R.string.compression_successful)
-                                listener?.refreshFragment()
-                                finishActMode()
+                    if (paths.all { File(it).exists() && !activity.isRestrictedSAFOnlyRoot(it) } &&
+                    paths.none { activity.isPathOnOTG(it) } &&
+                    !activity.isPathOnOTG(File(destination).parent ?: destination) &&
+                    !activity.isRestrictedSAFOnlyRoot(File(destination).parent ?: destination)
+                    ) {
+                        try {
+                            FileOperationService.startCompress(activity, ArrayList(paths), destination, password)
+                            listener?.refreshFragment()
+                            finishActMode()
+                        } catch (exception: Exception) {
+                            activity.showErrorToast(exception)
+                        }
+                    } else {
+                        activity.toast(R.string.compressing)
+                        ensureBackgroundThread {
+                            if (compressPaths(paths, destination, password)) {
+                                activity.runOnUiThread {
+                                    activity.toast(R.string.compression_successful)
+                                    listener?.refreshFragment()
+                                    finishActMode()
+                                }
+                            } else {
+                                activity.toast(R.string.compressing_failed)
                             }
-                        } else {
-                            activity.toast(R.string.compressing_failed)
                         }
                     }
                 }
@@ -691,11 +739,28 @@ class ItemsAdapter(
                         fileDirItems.add(fileDirItem)
                         entry = zipInputStream.nextEntry
                     }
-                    val destinationPath = fileDirItems.first().getParentPath().trimEnd('/')
+                    val destinationPath = fileDirItems.firstOrNull()?.getParentPath()?.trimEnd('/')
+                        ?: path.getParentPath()
                     activity.runOnUiThread {
                         activity.checkConflicts(fileDirItems, destinationPath, 0, LinkedHashMap()) {
-                            ensureBackgroundThread {
-                                decompressPaths(sourcePaths, it, callback)
+                            if (
+                                it.isEmpty() &&
+                                sourcePaths.size == 1 &&
+                                File(path).exists() &&
+                                !activity.isPathOnOTG(path) &&
+                                !activity.isRestrictedSAFOnlyRoot(path)
+                            ) {
+                                try {
+                                    FileOperationService.startExtract(activity, path, path.getParentPath())
+                                    finishActMode()
+                                } catch (exception: Exception) {
+                                    activity.showErrorToast(exception)
+                                    callback(false)
+                                }
+                            } else {
+                                ensureBackgroundThread {
+                                    decompressPaths(sourcePaths, it, callback)
+                                }
                             }
                         }
                     }
@@ -791,7 +856,7 @@ class ItemsAdapter(
         } else {
             val fos = activity.getFileOutputStreamSync(newPath, newPath.getMimeType())
             if (fos != null) {
-                zipInputStream.copyTo(fos)
+                zipInputStream.copyTo(fos, 131072)
                 File(newPath).setLastModified(entry)
             }
         }
@@ -863,7 +928,7 @@ class ItemsAdapter(
                                         zout.putNextEntry(zipEntry(name, file.modified))
                                     } else {
                                         zout.putNextEntry(zipEntry(name, file.modified))
-                                        activity.getFileInputStreamSync(file.path)!!.copyTo(zout)
+                                        activity.getFileInputStreamSync(file.path)!!.copyTo(zout, 131072)
                                         zout.closeEntry()
                                     }
                                 }
@@ -878,7 +943,7 @@ class ItemsAdapter(
                                     zout.putNextEntry(zipEntry(name, file.lastModified()))
                                 } else {
                                     zout.putNextEntry(zipEntry(name, file.lastModified()))
-                                    activity.getFileInputStreamSync(file.path)!!.copyTo(zout)
+                                    activity.getFileInputStreamSync(file.path)!!.copyTo(zout, 131072)
                                     zout.closeEntry()
                                 }
                             }
@@ -893,7 +958,7 @@ class ItemsAdapter(
                             }
                         val fileModified = File(mainFilePath).lastModified()
                         zout.putNextEntry(zipEntry(name, fileModified))
-                        activity.getFileInputStreamSync(mainFilePath)!!.copyTo(zout)
+                        activity.getFileInputStreamSync(mainFilePath)!!.copyTo(zout, 131072)
                         zout.closeEntry()
                     }
                 }
@@ -1064,6 +1129,7 @@ class ItemsAdapter(
 
                 itemDate?.setTextColor(textColor)
                 itemDate?.setTextSize(TypedValue.COMPLEX_UNIT_PX, smallerFontSize)
+                itemIconContainer?.backgroundTintList = ColorStateList.valueOf(getIconContainerTint(listItem))
 
                 itemCheck?.beVisibleIf(isSelected)
                 if (isSelected) {
@@ -1105,8 +1171,24 @@ class ItemsAdapter(
                             .into(itemIcon!!)
                     }
                 }
+
             }
         }
+    }
+
+    private fun getIconContainerTint(item: ListItem): Int {
+        val extension = item.mName.substringAfterLast('.', "").lowercase(Locale.getDefault())
+        val color = when {
+            item.isDirectory -> properPrimaryColor
+            extension in IMAGE_EXTENSIONS -> resources.getColor(R.color.md_red_700)
+            extension in VIDEO_EXTENSIONS -> resources.getColor(R.color.md_green_700)
+            extension in AUDIO_EXTENSIONS -> resources.getColor(R.color.md_light_blue_700)
+            extension in DOCUMENT_EXTENSIONS -> resources.getColor(R.color.md_yellow_700)
+            extension in ARCHIVE_EXTENSIONS -> resources.getColor(R.color.md_teal_700)
+            extension in APK_EXTENSIONS -> resources.getColor(R.color.md_orange_700)
+            else -> properPrimaryColor
+        }
+        return ColorUtils.setAlphaComponent(color, 36)
     }
 
     private fun getChildrenCnt(item: FileDirItem): String {
@@ -1267,6 +1349,7 @@ class ItemsAdapter(
 
     private interface ItemViewBinding : ViewBinding {
         val itemFrame: FrameLayout
+        val itemIconContainer: View?
         val itemName: TextView?
         val itemIcon: ImageView?
         val itemCheck: ImageView?
@@ -1277,6 +1360,7 @@ class ItemsAdapter(
 
     private class ItemSectionBindingAdapter(val binding: ItemSectionBinding) : ItemViewBinding {
         override val itemFrame: FrameLayout = binding.itemFrame
+        override val itemIconContainer: View? = null
         override val itemName: TextView? = null
         override val itemIcon: ImageView = binding.itemIcon
         override val itemDetails: TextView? = null
@@ -1288,6 +1372,7 @@ class ItemsAdapter(
 
     private class ItemEmptyBindingAdapter(val binding: ItemEmptyBinding) : ItemViewBinding {
         override val itemFrame: FrameLayout = binding.itemFrame
+        override val itemIconContainer: View? = null
         override val itemName: TextView? = null
         override val itemIcon: ImageView? = null
         override val itemDetails: TextView? = null
@@ -1302,6 +1387,7 @@ class ItemsAdapter(
         val binding: ItemFileDirListBinding
     ) : ItemViewBinding {
         override val itemFrame: FrameLayout = binding.itemFrame
+        override val itemIconContainer: View = binding.itemIconContainer
         override val itemName: TextView = binding.itemName
         override val itemIcon: ImageView = binding.itemIcon
         override val itemDetails: TextView = binding.itemDetails
@@ -1314,6 +1400,7 @@ class ItemsAdapter(
 
     private class ItemDirGridBindingAdapter(val binding: ItemDirGridBinding) : ItemViewBinding {
         override val itemFrame: FrameLayout = binding.itemFrame
+        override val itemIconContainer: View? = null
         override val itemName: TextView = binding.itemName
         override val itemIcon: ImageView = binding.itemIcon
         override val itemDetails: TextView? = null
@@ -1326,6 +1413,7 @@ class ItemsAdapter(
 
     private class ItemFileGridBindingAdapter(val binding: ItemFileGridBinding) : ItemViewBinding {
         override val itemFrame: FrameLayout = binding.itemFrame
+        override val itemIconContainer: View? = null
         override val itemName: TextView = binding.itemName
         override val itemIcon: ImageView = binding.itemIcon
         override val itemDetails: TextView? = null

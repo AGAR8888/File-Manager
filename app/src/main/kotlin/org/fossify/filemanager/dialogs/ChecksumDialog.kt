@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.EditText
 import androidx.appcompat.app.AlertDialog
+import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.getDocumentFile
 import org.fossify.commons.extensions.getFileInputStreamSync
 import org.fossify.commons.extensions.isPathOnOTG
@@ -14,11 +15,10 @@ import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.filemanager.R
 import java.io.File
-import org.fossify.filemanager.activities.SimpleActivity
 import java.io.BufferedInputStream
 import java.security.MessageDigest
 
-class ChecksumDialog(private val activity: SimpleActivity, private val path: String) {
+class ChecksumDialog(private val activity: BaseSimpleActivity, private val path: String) {
     fun show() {
         AlertDialog.Builder(activity)
             .setTitle(R.string.calculate_checksum)

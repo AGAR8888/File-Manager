@@ -29,7 +29,7 @@
             android:layout_alignParentBottom="true"
             app:tabIndicator="@null"
             app:tabGravity="fill"
-            app:tabMinHeight="64dp"
+            android:minHeight="64dp"
             app:tabMinWidth="0dp"
             app:tabMode="fixed"
             app:tabRippleColor="@null" />

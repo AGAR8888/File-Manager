@@ -295,7 +295,9 @@ class ItemsFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerF
             OTHERS -> R.string.others
             else -> R.string.files_tab
         }
-        binding.categoryFilterTitle.text = getString(R.string.category_filter_header, getString(titleResource))
+        val currentContext = context ?: return
+        binding.categoryFilterTitle.text =
+            currentContext.getString(R.string.category_filter_header, currentContext.getString(titleResource))
     }
 
     @SuppressLint("NewApi")

@@ -18,9 +18,6 @@ jobs:
       - name: Build release APK
         run: ./gradlew assembleFossRelease -x lintVitalFossRelease
       - name: Sign release APK
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.K13X_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.K13X_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           BUILD_APK="$(find app/build/outputs/apk/foss/release -maxdepth 1 -type f -name '*-foss-release-unsigned.apk' -print -quit)"
@@ -29,26 +26,27 @@ jobs:
           if [[ "$BUILD_APK" != "$TARGET_APK" ]]; then
             cp "$BUILD_APK" "$TARGET_APK"
           fi
-          KEYSTORE="$RUNNER_TEMP/k13x-release.jks"
-          STORE_PASSWORD="${KEYSTORE_PASSWORD:-$(openssl rand -base64 32)}"
-          SIGNING_PASSWORD="${KEY_PASSWORD:-$(openssl rand -base64 32)}"
+          KEYSTORE="$RUNNER_TEMP/k13x-release.p12"
           keytool -genkeypair -v \
+            -storetype PKCS12 \
             -keystore "$KEYSTORE" \
-            -storepass "$STORE_PASSWORD" \
-            -keypass "$SIGNING_PASSWORD" \
-            -alias k13x \
+            -storepass android \
+            -keypass android \
+            -alias key0 \
             -keyalg RSA \
             -keysize 2048 \
             -validity 10000 \
             -dname "CN=Fossify K13x Release, OU=Build, O=Fossify, L=Unknown, ST=Unknown, C=US"
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          ALIGNED_APK="$RUNNER_TEMP/FossifyFileManager-K13x-aligned.apk"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$TARGET_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE" \
-            --ks-key-alias k13x \
-            --ks-pass "pass:$STORE_PASSWORD" \
-            --key-pass "pass:$SIGNING_PASSWORD" \
+            --ks-key-alias key0 \
+            --ks-pass pass:android \
+            --key-pass pass:android \
             --out "$RUNNER_TEMP/FossifyFileManager-K13x.apk" \
-            app/build/outputs/apk/foss/release/app-foss-release-unsigned.apk
+            "$ALIGNED_APK"
           "$BUILD_TOOLS/apksigner" verify "$RUNNER_TEMP/FossifyFileManager-K13x.apk"
       - uses: actions/upload-artifact@v4
         with:

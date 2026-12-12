@@ -50,7 +50,7 @@
     <string name="duplicate_apk_entry">The bundle contains duplicate APK filename: %s</string>
     <string name="invalid_obb_path">The bundle contains an invalid OBB path</string>
     <string name="obb_copy_failed">Unable to copy the bundle OBB files to Android/obb</string>
-    <string name="select_obb_folder">Select the Android/obb folder to copy this bundle's OBB data</string>
+    <string name="select_obb_folder">Select the Android/obb folder to copy OBB data for this bundle</string>
     <string name="unknown">Unknown</string>
     <string name="calculate_checksum">Calculate MD5 / SHA-256</string>
     <string name="checksum_result">%1$s checksum</string>
@@ -72,7 +72,7 @@
     <string name="clean_now">Clean now</string>
     <string name="storage_unavailable">Shared storage is unavailable or cannot be read</string>
     <string name="storage_scan_failed">Unable to read folder: %s</string>
-    <string name="extract_entry_confirm">Extract "%s" from this archive?</string>
+    <string name="extract_entry_confirm">Extract \"%s\" from this archive?</string>
     <string name="individual_extract_unavailable">Extracting a single entry is unavailable for this archive source</string>
     <string name="extract">Extract</string>
 
